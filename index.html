@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tesseract WASM Demo</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .container {
+            margin: 20px 0;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        #output {
+            margin-top: 20px;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            background-color: #f9f9f9;
+            white-space: pre-wrap;
+            min-height: 100px;
+        }
+        #imagePreview {
+            max-width: 100%;
+            max-height: 300px;
+            border: 1px solid #ddd;
+            margin: 10px 0;
+        }
+        .image-container {
+            position: relative;
+            display: inline-block;
+            margin: 10px 0;
+        }
+        #boundingBoxCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+            border: 1px solid #ddd;
+        }
+        .bbox-controls {
+            margin: 10px 0;
+            padding: 10px;
+            background-color: #f0f0f0;
+            border-radius: 4px;
+        }
+        .bbox-controls label {
+            margin-right: 15px;
+            font-size: 14px;
+        }
+        .bbox-controls input[type="checkbox"] {
+            margin-right: 5px;
+        }
+        .file-input {
+            margin: 10px 0;
+        }
+        .loading {
+            color: #666;
+            font-style: italic;
+        }
+        .error {
+            color: red;
+        }
+        .success {
+            color: green;
+        }
+    </style>
+</head>
+<body>
+    <h1>Tesseract WASM OCR Demo</h1>
+    
+    <div class="container">
+        <h3>Select an image for OCR processing:</h3>
+        <div class="file-input">
+            <input type="file" id="imageInput" accept="image/*,application/pdf">
+            <div id="fileInfo" style="margin-top: 10px; font-size: 14px; color: #666;"></div>
+        </div>
+        
+        <div class="image-container" id="imageContainer" style="display: none;">
+            <img id="imagePreview">
+            <canvas id="boundingBoxCanvas"></canvas>
+        </div>
+        
+        <div class="bbox-controls" id="bboxControls" style="display: none;">
+            <label>
+                <input type="checkbox" id="showWords" checked> Show Word Boxes
+            </label>
+            <label>
+                <input type="checkbox" id="showLines" checked> Show Line Boxes
+            </label>
+            <label>
+                <input type="checkbox" id="showParagraphs"> Show Paragraph Boxes
+            </label>
+            <button onclick="clearBoundingBoxes()" style="background-color: #ff9800; margin-left: 10px;">Clear Boxes</button>
+        </div>
+        <br>
+        <button id="runOCRBtn" onclick="runOCR()" disabled>Run OCR</button>
+        <button id="useTestImageBtn" onclick="useTestImage()">Use Test Image</button>
+        <button id="clearBtn" onclick="clearSelection()" style="background-color: #f44336;">Clear</button>
+    </div>
+
+    <div class="container">
+        <h3>OCR Output:</h3>
+        <div id="output">Select an image and click "Run OCR" to see the extracted text...</div>
+    </div>
+
+    <!-- Load Tesseract.js from CDN -->
+    <script src="https://unpkg.com/tesseract.js@v5.1.1/dist/tesseract.min.js"></script>
+    
+    <script>
+        let selectedImage = null;
+
+        // Handle file input
+        document.getElementById('imageInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                handleLocalFile(file);
+            }
+        });
+
+        // Enhanced local file handler
+        async function handleLocalFile(file) {
+            try {
+                updateOutput("Loading local file...", "loading");
+                
+                // Display file information
+                const fileInfo = document.getElementById('fileInfo');
+                fileInfo.innerHTML = `
+                    <strong>File:</strong> ${file.name}<br>
+                    <strong>Size:</strong> ${(file.size / 1024 / 1024).toFixed(2)} MB<br>
+                    <strong>Type:</strong> ${file.type || 'Unknown'}
+                `;
+                
+                // Check file type
+                if (!file.type.startsWith('image/')) {
+                    throw new Error('Please select an image file (JPG, PNG, GIF, WebP, etc.)');
+                }
+                
+                // Check file size (limit to 10MB for performance)
+                if (file.size > 10 * 1024 * 1024) {
+                    throw new Error('File size too large. Please select an image smaller than 10MB.');
+                }
+                
+                // Create image preview
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const img = document.getElementById('imagePreview');
+                    img.src = e.target.result;
+                    img.onload = function() {
+                        setupImageCanvas();
+                    };
+                    document.getElementById('imageContainer').style.display = 'inline-block';
+                };
+                reader.readAsDataURL(file);
+                
+                // For Tesseract.js, we can use the file directly
+                updateOutput("Preparing image for OCR...", "loading");
+                selectedImage = file;
+                
+                document.getElementById('runOCRBtn').disabled = false;
+                updateOutput(`Local file "${file.name}" loaded successfully! Click 'Run OCR' to extract text.`, "success");
+                
+            } catch (error) {
+                updateOutput("Error loading file: " + error.message, "error");
+                selectedImage = null;
+                document.getElementById('runOCRBtn').disabled = true;
+            }
+        }
+
+        // Use a test image (you'll need to provide this)
+        window.useTestImage = async function() {
+            try {
+                updateOutput("Loading test image...", "loading");
+                
+                // Try to fetch a test image - you can replace this URL with your own test image
+                const imageResponse = await fetch('./test-image.jpg');
+                if (!imageResponse.ok) {
+                    throw new Error('Test image not found. Please add a test-image.jpg file to the same directory.');
+                }
+                
+                const imageBlob = await imageResponse.blob();
+                
+                // For Tesseract.js, we can use the blob directly or create ImageBitmap
+                selectedImage = imageBlob;
+                
+                // Display the image
+                const img = document.getElementById('imagePreview');
+                img.src = URL.createObjectURL(imageBlob);
+                img.onload = function() {
+                    setupImageCanvas();
+                };
+                document.getElementById('imageContainer').style.display = 'inline-block';
+                
+                document.getElementById('runOCRBtn').disabled = false;
+                updateOutput("Test image loaded successfully. Click 'Run OCR' to process.", "success");
+                
+            } catch (error) {
+                updateOutput("Error loading test image: " + error.message + "\n\nPlease select your own image using the file input above.", "error");
+            }
+        };
+
+        // Main OCR function
+        window.runOCR = async function() {
+            if (!selectedImage) {
+                updateOutput("Please select an image first.", "error");
+                return;
+            }
+
+            const button = document.getElementById('runOCRBtn');
+            button.disabled = true;
+            
+            try {
+                updateOutput("Initializing OCR engine...", "loading");
+                
+                // Initialize the OCR engine. This will start a Web Worker to do the
+                // work in the background.
+                const ocr = new OCRClient();
+
+                try {
+                    updateOutput("Loading OCR model (this may take a moment)...", "loading");
+                    
+                    // Load the appropriate OCR training data for the image(s) we want to
+                    // process.
+                    await ocr.loadModel('eng.traineddata');
+
+                    updateOutput("Loading image...", "loading");
+                    await ocr.loadImage(selectedImage);
+
+                    updateOutput("Processing image with OCR...", "loading");
+                    
+                    // Perform text recognition and return text in reading order.
+                    const text = await ocr.getText();
+
+                    updateOutput("OCR completed successfully!\n\nExtracted text:\n" + text, "success");
+                    
+                } finally {
+                    // Once all OCR-ing has been done, shut down the Web Worker and free up
+                    // resources.
+                    ocr.destroy();
+                }
+                
+            } catch (error) {
+                updateOutput("OCR Error: " + error.message, "error");
+                console.error('OCR Error:', error);
+            } finally {
+                button.disabled = false;
+            }
+        };
+
+        function updateOutput(message, type = "") {
+            const output = document.getElementById('output');
+            output.textContent = message;
+            output.className = type;
+        }
+
+        // Setup canvas overlay for bounding boxes
+        function setupImageCanvas() {
+            const img = document.getElementById('imagePreview');
+            const canvas = document.getElementById('boundingBoxCanvas');
+            
+            // Match canvas size to image display size
+            canvas.width = img.offsetWidth;
+            canvas.height = img.offsetHeight;
+            canvas.style.width = img.offsetWidth + 'px';
+            canvas.style.height = img.offsetHeight + 'px';
+        }
+
+        // Store OCR data globally for redrawing
+        let ocrData = null;
+
+        // Draw bounding boxes on the canvas
+        function drawBoundingBoxes(data) {
+            ocrData = data;
+            const canvas = document.getElementById('boundingBoxCanvas');
+            const ctx = canvas.getContext('2d');
+            const img = document.getElementById('imagePreview');
+            
+            // Clear previous drawings
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Get image dimensions - try multiple sources
+            let imageWidth, imageHeight;
+            
+            if (data.image && data.image.width && data.image.height) {
+                // Use data.image if available
+                imageWidth = data.image.width;
+                imageHeight = data.image.height;
+            } else if (img.naturalWidth && img.naturalHeight) {
+                // Use natural image dimensions
+                imageWidth = img.naturalWidth;
+                imageHeight = img.naturalHeight;
+            } else {
+                // Fallback to displayed image size
+                imageWidth = img.offsetWidth;
+                imageHeight = img.offsetHeight;
+            }
+            
+            // Calculate scale factors
+            const scaleX = canvas.width / imageWidth;
+            const scaleY = canvas.height / imageHeight;
+            
+            // Debug logging
+            console.log('OCR Data structure:', data);
+            console.log('Image dimensions - Width:', imageWidth, 'Height:', imageHeight);
+            console.log('Canvas dimensions - Width:', canvas.width, 'Height:', canvas.height);
+            console.log('Scale factors - X:', scaleX, 'Y:', scaleY);
+            
+            // Get checkbox states
+            const showWords = document.getElementById('showWords').checked;
+            const showLines = document.getElementById('showLines').checked;
+            const showParagraphs = document.getElementById('showParagraphs').checked;
+            
+            ctx.lineWidth = 2;
+            
+            // Draw word bounding boxes (green)
+            if (showWords && data.words && Array.isArray(data.words)) {
+                ctx.strokeStyle = '#00FF00';
+                data.words.forEach((word, index) => {
+                    try {
+                        if (word.confidence > 30 && word.bbox) { // Only show confident detections with valid bbox
+                            const x = word.bbox.x0 * scaleX;
+                            const y = word.bbox.y0 * scaleY;
+                            const width = (word.bbox.x1 - word.bbox.x0) * scaleX;
+                            const height = (word.bbox.y1 - word.bbox.y0) * scaleY;
+                            
+                            ctx.strokeRect(x, y, width, height);
+                            
+                            // Add word text above box
+                            ctx.fillStyle = '#00FF00';
+                            ctx.font = '12px Arial';
+                            ctx.fillText(word.text || '', x, y - 2);
+                        }
+                    } catch (error) {
+                        console.log('Error drawing word box', index, ':', error, word);
+                    }
+                });
+            }
+            
+            // Draw line bounding boxes (blue)
+            if (showLines && data.lines && Array.isArray(data.lines)) {
+                ctx.strokeStyle = '#0000FF';
+                ctx.lineWidth = 1;
+                data.lines.forEach((line, index) => {
+                    try {
+                        if (line.confidence > 30 && line.bbox) {
+                            const x = line.bbox.x0 * scaleX;
+                            const y = line.bbox.y0 * scaleY;
+                            const width = (line.bbox.x1 - line.bbox.x0) * scaleX;
+                            const height = (line.bbox.y1 - line.bbox.y0) * scaleY;
+                            
+                            ctx.strokeRect(x, y, width, height);
+                        }
+                    } catch (error) {
+                        console.log('Error drawing line box', index, ':', error, line);
+                    }
+                });
+            }
+            
+            // Draw paragraph bounding boxes (red)
+            if (showParagraphs && data.paragraphs && Array.isArray(data.paragraphs)) {
+                ctx.strokeStyle = '#FF0000';
+                ctx.lineWidth = 3;
+                data.paragraphs.forEach((paragraph, index) => {
+                    try {
+                        if (paragraph.confidence > 30 && paragraph.bbox) {
+                            const x = paragraph.bbox.x0 * scaleX;
+                            const y = paragraph.bbox.y0 * scaleY;
+                            const width = (paragraph.bbox.x1 - paragraph.bbox.x0) * scaleX;
+                            const height = (paragraph.bbox.y1 - paragraph.bbox.y0) * scaleY;
+                            
+                            ctx.strokeRect(x, y, width, height);
+                        }
+                    } catch (error) {
+                        console.log('Error drawing paragraph box', index, ':', error, paragraph);
+                    }
+                });
+            }
+        }
+
+        // Clear bounding boxes
+        window.clearBoundingBoxes = function() {
+            const canvas = document.getElementById('boundingBoxCanvas');
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        };
+
+        // Redraw boxes when checkboxes change
+        document.getElementById('showWords').addEventListener('change', function() {
+            if (ocrData) drawBoundingBoxes(ocrData);
+        });
+        
+        document.getElementById('showLines').addEventListener('change', function() {
+            if (ocrData) drawBoundingBoxes(ocrData);
+        });
+        
+        document.getElementById('showParagraphs').addEventListener('change', function() {
+            if (ocrData) drawBoundingBoxes(ocrData);
+        });
+
+        // Clear selection function
+        window.clearSelection = function() {
+            selectedImage = null;
+            ocrData = null;
+            document.getElementById('imageInput').value = '';
+            document.getElementById('imageContainer').style.display = 'none';
+            document.getElementById('bboxControls').style.display = 'none';
+            document.getElementById('fileInfo').innerHTML = '';
+            document.getElementById('runOCRBtn').disabled = true;
+            updateOutput("Selection cleared. Choose a new image to process.", "");
+        };
+
+        // Enhanced OCR function with better progress tracking
+        window.runOCR = async function() {
+            if (!selectedImage) {
+                updateOutput("Please select an image first.", "error");
+                return;
+            }
+
+            const button = document.getElementById('runOCRBtn');
+            const clearButton = document.getElementById('clearBtn');
+            button.disabled = true;
+            clearButton.disabled = true;
+            
+            const startTime = Date.now();
+            
+            try {
+                updateOutput("Initializing OCR engine...", "loading");
+                
+                // Check if Tesseract is loaded
+                if (typeof Tesseract === 'undefined') {
+                    throw new Error('Tesseract library not loaded. Please check your internet connection and refresh the page.');
+                }
+                
+                updateOutput("Loading OCR model (this may take a moment for first run)...", "loading");
+                
+                // Use Tesseract.js which is more stable and handles worker URLs automatically
+                const { data } = await Tesseract.recognize(
+                    selectedImage,
+                    'eng',
+                    {
+                        logger: m => {
+                            if (m.status === 'recognizing text') {
+                                const progress = Math.round(m.progress * 100);
+                                updateOutput(`Processing image with OCR... ${progress}% complete`, "loading");
+                            }
+                        }
+                    }
+                );
+                
+                const text = data.text;
+                
+                const processingTime = ((Date.now() - startTime) / 1000).toFixed(2);
+                const wordCount = text.trim().split(/\s+/).filter(word => word.length > 0).length;
+
+                let result = `OCR completed successfully in ${processingTime} seconds!\n\n`;
+                result += `Statistics:\n`;
+                result += `- Processing time: ${processingTime}s\n`;
+                result += `- Words detected: ${wordCount}\n`;
+                result += `- Characters: ${text.length}\n\n`;
+                result += `Extracted text:\n${'='.repeat(50)}\n${text}`;
+                
+                updateOutput(result, "success");
+                
+                // Draw bounding boxes
+                try {
+                    drawBoundingBoxes(data);
+                    document.getElementById('bboxControls').style.display = 'block';
+                } catch (bboxError) {
+                    console.error('Error drawing bounding boxes:', bboxError);
+                    console.log('Available data keys:', Object.keys(data));
+                    // Still show controls even if bounding boxes fail
+                    document.getElementById('bboxControls').style.display = 'block';
+                    updateOutput(result + '\n\nNote: Bounding box visualization failed, but text extraction was successful.', "success");
+                }
+                
+            } catch (error) {
+                updateOutput("OCR Error: " + error.message + "\n\nTip: Try with a different image or check that the image contains readable text.", "error");
+                console.error('OCR Error:', error);
+            } finally {
+                button.disabled = false;
+                clearButton.disabled = false;
+            }
+        };
+
+        // Drag and drop support for local files
+        function setupDragDrop() {
+            const body = document.body;
+            
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                body.addEventListener(eventName, preventDefaults, false);
+            });
+            
+            function preventDefaults(e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+            
+            ['dragenter', 'dragover'].forEach(eventName => {
+                body.addEventListener(eventName, highlight, false);
+            });
+            
+            ['dragleave', 'drop'].forEach(eventName => {
+                body.addEventListener(eventName, unhighlight, false);
+            });
+            
+            function highlight() {
+                body.style.backgroundColor = '#f0f8ff';
+            }
+            
+            function unhighlight() {
+                body.style.backgroundColor = '';
+            }
+            
+            body.addEventListener('drop', handleDrop, false);
+            
+            function handleDrop(e) {
+                const dt = e.dataTransfer;
+                const files = dt.files;
+                
+                if (files.length > 0) {
+                    const file = files[0];
+                    document.getElementById('imageInput').files = files;
+                    handleLocalFile(file);
+                }
+            }
+        }
+        
+        // Initialize drag and drop
+        setupDragDrop();
+
+        // Wait for Tesseract to be available, then show ready message
+        function initializeApp() {
+            if (typeof Tesseract !== 'undefined') {
+                updateOutput("Demo ready! Drag & drop an image file or use the file selector to begin OCR processing.\n\nSupported formats: JPG, PNG, GIF, WebP, BMP (max 10MB)");
+            } else {
+                updateOutput("Loading Tesseract OCR library...", "loading");
+                setTimeout(initializeApp, 100);
+            }
+        }
+        
+        // Initialize when page loads
+        initializeApp();
+    </script>
+</body>
+</html>

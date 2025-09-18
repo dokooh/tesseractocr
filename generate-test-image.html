@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Generate Test Image</title>
+</head>
+<body>
+    <canvas id="canvas" width="400" height="200"></canvas>
+    <br>
+    <button onclick="downloadImage()">Download Test Image</button>
+    
+    <script>
+        // Create a test image with text
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        // White background
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        // Black text
+        ctx.fillStyle = 'black';
+        ctx.font = '24px Arial';
+        ctx.textAlign = 'center';
+        
+        // Add some text to OCR
+        ctx.fillText('Hello World!', canvas.width / 2, 50);
+        ctx.fillText('This is a test image for OCR.', canvas.width / 2, 90);
+        ctx.fillText('Tesseract WASM Demo', canvas.width / 2, 130);
+        ctx.fillText('Made with HTML5 Canvas', canvas.width / 2, 170);
+        
+        function downloadImage() {
+            const link = document.createElement('a');
+            link.download = 'test-image.jpg';
+            link.href = canvas.toDataURL('image/jpeg', 0.9);
+            link.click();
+        }
+    </script>
+</body>
+</html>
